@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
 
-# ---- Etapa 1: construir el entorno virtual ----
+# ---- Etapas 1 y 2 (deps y builder): construir el entorno virtual ----
 # Aquí viven las herramientas de instalación (uv, cachés). Nada de esto llega a la imagen
-# final: solo se copia el entorno ya montado.
-FROM python:3.11-slim-trixie AS builder
+# final: solo se copia lo que estas etapas producen.
+
+# Etapa deps: solo las dependencias. Su entorno es la capa pesada de la imagen final.
+FROM python:3.11-slim-trixie AS deps
 
 # uv se trae de su imagen oficial, con la misma versión que se usa en desarrollo.
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /bin/uv
@@ -23,15 +25,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --locked --no-install-project --no-dev --extra api
 
-# Después el código del proyecto. --no-editable lo instala dentro del entorno, de modo que
-# la imagen final no necesita la carpeta src/.
+# Etapa builder: parte de deps y añade el código del proyecto. --no-editable lo instala
+# dentro del entorno, de modo que la imagen final no necesita la carpeta src/. Después se
+# apartan en /pkg las dos carpetas de nuestro paquete (código y metadatos), unos 300 KB.
+FROM deps AS builder
+
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra api --no-editable
+    uv sync --locked --no-dev --extra api --no-editable \
+    && mkdir /pkg \
+    && cp -r .venv/lib/python3.11/site-packages/defect_detection \
+             .venv/lib/python3.11/site-packages/industrial_defect_detection-*.dist-info \
+             /pkg/
 
 
-# ---- Etapa 2: imagen de ejecución ----
+# ---- Etapa 3: imagen de ejecución ----
 FROM python:3.11-slim-trixie
 
 # Librerías del sistema que opencv-python carga al importarse y que la imagen slim no trae
@@ -45,9 +54,13 @@ RUN apt-get update \
 # Usuario sin privilegios: si alguien compromete el servicio, no es root en el contenedor.
 RUN useradd --create-home --uid 1000 app
 
-# Misma ruta que en la etapa anterior: un entorno virtual no se puede cambiar de sitio.
-# Queda propiedad de root: el usuario del servicio puede ejecutarlo pero no modificarlo.
-COPY --from=builder /app/.venv /app/.venv
+# Dos capas en lugar de una: primero el entorno con las dependencias (1,5 GB, solo cambia
+# con uv.lock) y encima nuestro paquete (300 KB, cambia con el código). Así un cambio de
+# código no obliga a regenerar la capa pesada. Misma ruta que en las etapas anteriores: un
+# entorno virtual no se puede cambiar de sitio. Queda propiedad de root: el usuario del
+# servicio puede ejecutarlo pero no modificarlo.
+COPY --from=deps /app/.venv /app/.venv
+COPY --from=builder /pkg/ /app/.venv/lib/python3.11/site-packages/
 
 # Los pesos no van en la imagen: se montan en /models al arrancar el contenedor.
 ENV PATH="/app/.venv/bin:$PATH" \
