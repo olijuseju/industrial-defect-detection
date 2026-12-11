@@ -63,10 +63,13 @@ COPY --from=deps /app/.venv /app/.venv
 COPY --from=builder /pkg/ /app/.venv/lib/python3.11/site-packages/
 
 # Los pesos no van en la imagen: se montan en /models al arrancar el contenedor.
+# YOLO_VERBOSE=False: Ultralytics escribe sus mensajes en texto plano y rompería el formato
+# JSON de los logs. Se pierden sus avisos; lo relevante lo registra nuestro código.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     MODEL_PATH=/models/model.pt \
-    LOG_FORMAT=json
+    LOG_FORMAT=json \
+    YOLO_VERBOSE=False
 
 USER app
 WORKDIR /home/app
