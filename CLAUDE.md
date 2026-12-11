@@ -212,8 +212,11 @@ Diseño acordado del paso 6 (logging, CI y Docker):
   log de acceso se apaga. `/health` se registra a DEBUG.
 - CI (GitHub Actions) en cada push y PR: lint (solo grupo dev, sin torch), tests en Python
   3.11 y 3.13 con el extra `api` y `--locked`, y construcción de la imagen con prueba de humo.
-- Docker en dos etapas con uv y `uv.lock` (torch CPU, sin dev, `--no-editable`); la imagen
-  final solo recibe el entorno virtual, propiedad de root. Usuario `app` sin privilegios,
+- Docker en tres etapas con uv y `uv.lock` (torch CPU, sin dev, `--no-editable`): `deps`
+  instala solo las dependencias, `builder` parte de ella, instala el proyecto y aparta en
+  /pkg sus dos carpetas (código y `.dist-info`), y la final copia el entorno de `deps` y
+  encima /pkg. Así un cambio de código solo regenera una capa de ~300 KB (ver abajo). El
+  entorno queda propiedad de root. Usuario `app` sin privilegios,
   HEALTHCHECK contra /health, un proceso de uvicorn por contenedor (se escala con réplicas).
 - Los pesos NO van en la imagen: se montan en /models/model.pt (`MODEL_PATH`). Motivos: el
   CI puede construir sin ellos y no hay que publicarlos (duda de licencia: están entrenados
@@ -224,6 +227,19 @@ Diseño acordado del paso 6 (logging, CI y Docker):
   (`docker save`). torch 773 MB, librerías del sistema de OpenCV 217 MB, polars 179 MB,
   sympy 80 MB. Memoria del contenedor en reposo ~370 MB. Primera construcción local
   1 min 41 s; trabajo docker del CI sin caché 4 min 19 s.
+- Cambio de diciembre (sesiones de aprendizaje de Docker): con dos etapas, cambiar código
+  regeneraba la capa de 1,5 GB del entorno (51 s, ~40 s exportando); con las tres etapas
+  baja a ~3 s. Además `YOLO_VERBOSE=False`: dentro del contenedor Ultralytics escribía 4
+  líneas de texto plano al cargarse y los logs no eran 100 % JSON. `YOLO_CONFIG_DIR` no lo
+  arregla (Ultralytics añade su propia subcarpeta y vuelve a avisar). Precio: no se ven sus
+  avisos.
+- La etiqueta `python:3.11-slim-trixie` se mueve: en diciembre apuntaba a otra imagen que en
+  octubre y la primera construcción se rehízo entera. Fijar por digest daría
+  reproducibilidad a cambio de actualizar los parches a mano; no se ha hecho.
+- Healthcheck: pasa a healthy a los ~5 s, porque durante `start-period` Docker comprueba
+  cada 5 s (`start-period` perdona fallos, no retrasa). Docker no reinicia contenedores
+  unhealthy: solo los marca; actuar es del orquestador. Al sobrescribirlo en `docker run`,
+  `--health-start-period 0s` hereda el de la imagen (30 s): usar 1s.
 - Mejora futura no hecha: exportar a ONNX y servir sin torch ni Ultralytics para reducir la
   imagen. Tampoco hay límite de tamaño del cuerpo ni control de carga: eso es del proxy.
 - En la sesión en que se instaló Docker Desktop, el shell de Claude no tenía el grupo

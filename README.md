@@ -111,7 +111,9 @@ docker run --rm -p 8000:8000 \
   -v "$PWD/models/lr5e-4.pt:/models/model.pt:ro" defect-detection
 ```
 
-- Two-stage build with dependencies installed from `uv.lock` (CPU-only PyTorch).
+- Multi-stage build with dependencies installed from `uv.lock` (CPU-only PyTorch). The
+  dependencies and the project go in separate layers, so a code change rebuilds in about
+  3 seconds instead of re-exporting the 1.5 GB environment.
 - Runs as a non-root user and has a health check against `/health`.
 - `scripts/docker_smoke_test.sh <image> <weights.pt>` starts a container and checks the
   endpoints; CI runs the same script with the public `yolo11n.pt` weights, because the
